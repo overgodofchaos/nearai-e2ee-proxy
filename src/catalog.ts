@@ -21,11 +21,13 @@ interface CatalogState {
     models: ModelEntry[];
     /** Set of E2EE-capable model ids, for fast membership checks. */
     e2eeCapable: Set<string>;
+    /** E2EE-capable models that output images, for the images endpoint. */
+    imageCapable: Set<string>;
     /** In-flight refresh, if any. */
     refreshing: Promise<void> | null;
 }
 
-const state: CatalogState = { refreshedAt: 0, models: [], e2eeCapable: new Set(), refreshing: null };
+const state: CatalogState = { refreshedAt: 0, models: [], e2eeCapable: new Set(), imageCapable: new Set(), refreshing: null };
 
 /** Read-only view of the catalog for instant checks (e.g. /healthz). */
 export const catalogState: CatalogState = state;
@@ -60,6 +62,15 @@ function isE2eeCapable(metadata: unknown): boolean {
         && metadata.attestationSupported === true;
 }
 
+/** True when a catalog entry declares image output (listing or metadata shape). */
+function outputsImage(model: ModelEntry): boolean {
+    const direct = model.output_modalities;
+    if (Array.isArray(direct)) return direct.includes("image");
+    const arch = model.architecture;
+    if (isRecord(arch) && Array.isArray(arch.outputModalities)) return arch.outputModalities.includes("image");
+    return false;
+}
+
 async function refresh(): Promise<void> {
     const listing = await fetchJson("/models");
     const all = isRecord(listing) && Array.isArray(listing.data)
@@ -67,12 +78,14 @@ async function refresh(): Promise<void> {
         : [];
 
     const e2eeCapable = new Set<string>();
+    const imageCapable = new Set<string>();
     await mapLimit(all, METADATA_PROBE_CONCURRENCY, async (model) => {
         if (modelAllowlist.length > 0 && !modelAllowlist.includes(model.id)) return;
         try {
             const meta = await fetchJson(`/model/${encodeURIComponent(model.id)}`);
             if (isE2eeCapable(isRecord(meta) ? meta.metadata : undefined)) {
                 e2eeCapable.add(model.id);
+                if (outputsImage(model)) imageCapable.add(model.id);
             }
         } catch {
             // Metadata unavailable -> conservatively treat as not E2EE-capable.
@@ -82,7 +95,8 @@ async function refresh(): Promise<void> {
     state.refreshedAt = Date.now();
     state.models = all.filter((m) => e2eeCapable.has(m.id));
     state.e2eeCapable = e2eeCapable;
-    console.log(`[catalog] ${state.models.length}/${all.length} models are Confidential TEE (E2EE-capable)`);
+    state.imageCapable = imageCapable;
+    console.log(`[catalog] ${state.models.length}/${all.length} models are Confidential TEE (E2EE-capable), ${imageCapable.size} output images`);
 }
 
 /**

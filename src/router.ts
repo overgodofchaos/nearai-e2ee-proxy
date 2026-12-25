@@ -4,6 +4,7 @@ import { catalogState, getCatalog } from "./catalog.js";
 import { isAuthorized, readBody, sendJson } from "./http.js";
 import { isRecord, type StatusedError } from "./utils.js";
 import { failChat, handleChat, type ChatRequestBody } from "./chat.js";
+import { handleImageGenerations, type ImageRequestBody } from "./images.js";
 
 export async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? "/", "http://local").pathname;
@@ -43,6 +44,11 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
         return;
     }
 
+    if (req.method === "POST" && path === "/v1/images/generations") {
+        await handleImageGenerationsRoute(req, res);
+        return;
+    }
+
     if (req.method === "POST" && path === "/v1/completions") {
         sendJson(res, 400, {
             error: {
@@ -58,18 +64,8 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
 
 /** Parse and validate the chat body, then delegate to handleChat. */
 async function handleChatCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let body: unknown;
-    try {
-        body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
-    } catch (err) {
-        const status = err instanceof Error && typeof (err as Partial<StatusedError>).status === "number"
-            ? (err as StatusedError).status
-            : 400;
-        sendJson(res, status, {
-            error: { message: status === 413 ? "Request body too large" : "Invalid JSON body", type: "invalid_request_error" },
-        });
-        return;
-    }
+    const body = await readJsonBody(req, res);
+    if (body === undefined) return;
 
     if (!isRecord(body) || typeof body.model !== "string") {
         sendJson(res, 400, { error: { message: "Body must be a JSON object with a string 'model'", type: "invalid_request_error" } });
@@ -81,4 +77,41 @@ async function handleChatCompletions(req: IncomingMessage, res: ServerResponse):
     } catch (err) {
         failChat(res, err);
     }
+}
+
+/** Parse and validate the image body, then delegate to handleImageGenerations. */
+async function handleImageGenerationsRoute(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJsonBody(req, res);
+    if (body === undefined) return;
+
+    if (!isRecord(body) || typeof body.model !== "string") {
+        sendJson(res, 400, { error: { message: "Body must be a JSON object with a string 'model'", type: "invalid_request_error" } });
+        return;
+    }
+
+    try {
+        await handleImageGenerations(res, body as ImageRequestBody);
+    } catch (err) {
+        failChat(res, err); // same unified error shape as chat
+    }
+}
+
+/**
+ * Read and JSON-parse the request body. On failure, replies with the error and
+ * returns undefined so the caller can stop.
+ */
+async function readJsonBody(req: IncomingMessage, res: ServerResponse): Promise<unknown | undefined> {
+    let body: unknown;
+    try {
+        body = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+    } catch (err) {
+        const status = err instanceof Error && typeof (err as Partial<StatusedError>).status === "number"
+            ? (err as StatusedError).status
+            : 400;
+        sendJson(res, status, {
+            error: { message: status === 413 ? "Request body too large" : "Invalid JSON body", type: "invalid_request_error" },
+        });
+        return undefined;
+    }
+    return body;
 }

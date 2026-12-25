@@ -2,6 +2,24 @@
 
 A local OpenAI-compatible proxy for [NEAR.AI](https://near.ai) confidential inference. It verifies the enclave's hardware attestation, encrypts every request end-to-end (E2EE v4) to the attested model key, and checks the signed receipt on each response - NEAR.AI never sees your prompts. Only Confidential TEE models are exposed.
 
+## Image generation
+
+`POST /v1/images/generations` is proxied with the same guarantees: the request body is encrypted to the attested model key and the `provider_tee` receipt is verified before the reply is returned. Image-capable models (e.g. `black-forest-labs/FLUX.2-klein-4B`) are listed in `GET /v1/models`.
+
+```shell
+curl http://127.0.0.1:8000/v1/images/generations \
+  -H "Authorization: Bearer $PROXY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "black-forest-labs/FLUX.2-klein-4B",
+    "prompt": "A mountain lake at sunrise",
+    "n": 1,
+    "size": "1024x1024"
+  }'
+```
+
+Supported fields: `model`, `prompt`, `n` (1-10), `size` (WxH), `quality` (`standard`|`hd`), `seed`. `response_format` is forced to `b64_json` - the only format verifiable models produce. The response carries the generated images in `data[].b64_json` and an `X-NEAR-Verified: provider_tee` header.
+
 ## Quick restart
 ```shell
 curl -fsSLO https://raw.githubusercontent.com/overgodofchaos/nearai-e2ee-proxy/latest/compose.yaml

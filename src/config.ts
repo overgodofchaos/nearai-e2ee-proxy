@@ -1,5 +1,6 @@
 // All environment-driven settings live here, validated once at startup.
 import {
+    AttestationClient,
     InferenceClient,
     type InferenceClientOptions,
 } from "@nearai/inference-sdk/node";
@@ -72,3 +73,7 @@ const clientOptions: InferenceClientOptions = {
 };
 
 export const client = new InferenceClient(clientOptions);
+
+// Standalone Cloud API client for signature lookups on responses the proxy
+// sends itself (image generation), which the InferenceClient does not retain.
+export const attestationClient = new AttestationClient({ apiKey: nearApiKey });
