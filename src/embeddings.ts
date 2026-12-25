@@ -17,7 +17,7 @@ const ENDPOINT_PATH = "/v1/embeddings";
 const WIRE_PATH = "/embeddings";
 
 // OpenAI-compatible embeddings fields accepted by the gateway.
-const ALLOWED_FIELDS = new Set(["model", "input"]);
+const ALLOWED_FIELDS = new Set(["model", "input", "encoding_format", "dimensions", "user"]);
 
 export interface EmbeddingsRequestBody extends Record<string, unknown> {
     model: string;
@@ -84,5 +84,26 @@ function parseEmbeddingsRequest(body: EmbeddingsRequestBody): Record<string, unk
         throw httpError(400, "Embeddings request requires a non-empty string 'input' or a non-empty array of strings");
     }
 
-    return { model: body.model, input };
+    const inner: Record<string, unknown> = { model: body.model, input };
+
+    if (body.encoding_format !== undefined) {
+        if (body.encoding_format !== "float" && body.encoding_format !== "base64") {
+            throw httpError(400, "'encoding_format' must be \"float\" or \"base64\"");
+        }
+        inner.encoding_format = body.encoding_format;
+    }
+    if (body.dimensions !== undefined) {
+        if (typeof body.dimensions !== "number" || !Number.isInteger(body.dimensions) || body.dimensions <= 0) {
+            throw httpError(400, "'dimensions' must be a positive integer");
+        }
+        inner.dimensions = body.dimensions;
+    }
+    if (body.user !== undefined) {
+        if (typeof body.user !== "string") {
+            throw httpError(400, "'user' must be a string");
+        }
+        inner.user = body.user;
+    }
+
+    return inner;
 }

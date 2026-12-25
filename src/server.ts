@@ -11,7 +11,7 @@ import { failChat } from "./chat.js";
 import { startWarmTimer, warmOnStartup } from "./warm.js";
 
 const server = http.createServer((req, res) => {
-    route(req, res).catch((err: unknown) => failChat(res, err));
+    route(req, res).catch((err: unknown) => failChat(res, err, `route ${req.method ?? "?"} ${req.url ?? "/"}`));
 });
 // Slightly above one minute so keep-alive connections survive idle gaps.
 server.keepAliveTimeout = 65_000;

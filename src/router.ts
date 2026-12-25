@@ -42,22 +42,22 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
     }
 
     if (req.method === "POST" && path === "/v1/chat/completions") {
-        await handleJsonRoute(req, res, handleChat);
+        await handleJsonRoute(req, res, "chat", handleChat);
         return;
     }
 
     if (req.method === "POST" && path === "/v1/images/generations") {
-        await handleJsonRoute(req, res, handleImageGenerations);
+        await handleJsonRoute(req, res, "images", handleImageGenerations);
         return;
     }
 
     if (req.method === "POST" && path === "/v1/embeddings") {
-        await handleJsonRoute(req, res, handleEmbeddings);
+        await handleJsonRoute(req, res, "embeddings", handleEmbeddings);
         return;
     }
 
     if (req.method === "POST" && path === "/v1/rerank") {
-        await handleJsonRoute(req, res, handleRerank);
+        await handleJsonRoute(req, res, "rerank", handleRerank);
         return;
     }
 
@@ -76,11 +76,13 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
 
 /**
  * Parse and validate a JSON request body, then delegate to the endpoint
- * handler. Errors from the handler get the same unified shape as chat.
+ * handler. `label` tags error log lines with the endpoint. Errors from the
+ * handler get the same unified shape as chat.
  */
 async function handleJsonRoute(
     req: IncomingMessage,
     res: ServerResponse,
+    label: string,
     handle: (res: ServerResponse, body: Record<string, unknown> & { model: string }) => Promise<void>,
 ): Promise<void> {
     const body = await readJsonBody(req, res);
@@ -94,7 +96,7 @@ async function handleJsonRoute(
     try {
         await handle(res, body as Record<string, unknown> & { model: string });
     } catch (err) {
-        failChat(res, err);
+        failChat(res, err, label);
     }
 }
 

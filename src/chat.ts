@@ -130,11 +130,12 @@ async function streamChatCompletion(
 /**
  * Unified error reply. Before headers are sent: a JSON error. Mid-stream:
  * an OpenAI-style error event followed by [DONE], then termination.
+ * `label` tags the log line with the endpoint that failed (default "chat").
  */
-export function failChat(res: ServerResponse, err: unknown): void {
+export function failChat(res: ServerResponse, err: unknown, label = "chat"): void {
     const error = toHttpError(err);
     if (error.type !== "client_closed") {
-        console.error(`[chat] FAILED type=${error.type} code=${error.code ?? "-"} msg=${error.message}`);
+        console.error(`[${label}] FAILED type=${error.type} code=${error.code ?? "-"} msg=${error.message}`);
     }
     if (res.destroyed || res.writableEnded) return;
 
