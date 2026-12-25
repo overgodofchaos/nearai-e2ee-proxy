@@ -1,0 +1,4 @@
+services:
+  nearai-e2ee-proxy:
+    build: .
+    image: ghcr.io/overgodofchaos/nearai-e2ee-proxy:dev
