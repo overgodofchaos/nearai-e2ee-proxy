@@ -35,6 +35,24 @@ services:
       - ALL
 ```
 
+## Chat completions
+
+`POST /v1/chat/completions` is the core endpoint: the request body is encrypted to the attested model key and the `provider_tee` receipt is verified before the reply is returned. Streaming (`stream: true`) is supported. The full OpenAI chat body is forwarded as-is; only `model` is gated locally. All Confidential TEE models are listed in `GET /v1/models`.
+
+```shell
+curl http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer $PROXY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Qwen/Qwen3.8-27B",
+    "messages": [
+      { "role": "user", "content": "What is confidential computing?" }
+    ]
+  }'
+```
+
+The response carries the completion and an `X-NEAR-Verified: provider_tee` header.
+
 ## Image generation
 
 `POST /v1/images/generations` is proxied with the same guarantees: the request body is encrypted to the attested model key and the `provider_tee` receipt is verified before the reply is returned. Image-capable models (e.g. `black-forest-labs/FLUX.2-klein-4B`) are listed in `GET /v1/models`.
