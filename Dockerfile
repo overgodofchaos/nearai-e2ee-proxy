@@ -1,20 +1,18 @@
 # ---- build: typecheck + compile ----
 FROM node:24-slim AS build
-ENV NPM_TELEMETRY=false
 WORKDIR /app
-COPY package*.json ./
-RUN npm install
+COPY package.json pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build
+RUN pnpm run build
 
 # ---- runtime: prod deps + compiled JS only ----
 FROM node:24-slim
-ENV NPM_TELEMETRY=false
 ENV NODE_ENV=production
 WORKDIR /app
-COPY package*.json ./
-RUN npm install --omit=dev && npm cache clean --force
+COPY package.json pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile --prod && pnpm store prune
 COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 8000
