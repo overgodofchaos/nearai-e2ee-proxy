@@ -1,6 +1,6 @@
 # nearai-e2ee-proxy
 
-A local OpenAI-compatible proxy for [NEAR.AI](https://near.ai) confidential inference. It verifies the enclave's hardware attestation, encrypts every request end-to-end (E2EE v4) to the attested model key, and checks the signed receipt on each response - NEAR.AI never sees your prompts. Only Confidential TEE models are exposed.
+A local OpenAI-compatible proxy for [NEAR.AI](https://near.ai) confidential inference. It verifies the enclave's hardware attestation, encrypts every request end-to-end (E2EE v4) to the attested model key, and checks the signed receipt on each response - NEAR.AI never sees your prompts. Only Confidential TEE models are exposed. Models whose dedicated gateway endpoints are not covered by E2EE v4 - audio transcription and privacy classification (`openai/whisper-large-v3`, `openai/privacy-filter`) - are kept out of the catalog.
 
 ## Image generation
 
@@ -19,6 +19,43 @@ curl http://127.0.0.1:8000/v1/images/generations \
 ```
 
 Supported fields: `model`, `prompt`, `n` (1-10), `size` (WxH), `quality` (`standard`|`hd`), `seed`. `response_format` is forced to `b64_json` - the only format verifiable models produce. The response carries the generated images in `data[].b64_json` and an `X-NEAR-Verified: provider_tee` header.
+
+## Embeddings
+
+`POST /v1/embeddings` is proxied with E2EE v4: the request body is encrypted to the attested model key and the reply is AEAD-authenticated by the same envelope. The gateway stores no receipt for embeddings, so the response carries `X-NEAR-Verified: e2ee` rather than `provider_tee`. Embedding-capable models (e.g. `Qwen/Qwen3-Embedding-0.6B`) are listed in `GET /v1/models`.
+
+```shell
+curl http://127.0.0.1:8000/v1/embeddings \
+  -H "Authorization: Bearer $PROXY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Qwen/Qwen3-Embedding-0.6B",
+    "input": "A mountain lake at sunrise"
+  }'
+```
+
+Supported fields: `model`, `input` (a string or an array of strings), `encoding_format` (`float`|`base64`), `dimensions` (positive integer, only for Matryoshka-capable models), `user`.
+
+## Reranking
+
+`POST /v1/rerank` is proxied with the same E2EE v4 guarantees and, like embeddings, is marked `X-NEAR-Verified: e2ee` (the gateway stores no rerank receipt). The only rerank-capable model is `Qwen/Qwen3-Reranker-0.6B`.
+
+```shell
+curl http://127.0.0.1:8000/v1/rerank \
+  -H "Authorization: Bearer $PROXY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "Qwen/Qwen3-Reranker-0.6B",
+    "query": "What is confidential computing?",
+    "documents": [
+      "Processing data inside a trusted execution environment.",
+      "A guide to mountain lakes."
+    ],
+    "top_n": 1
+  }'
+```
+
+Supported fields: `model`, `query`, `documents` (a non-empty array of strings), `top_n` (integer >= 0), `return_documents` (boolean).
 
 ## Quick restart
 ```shell
