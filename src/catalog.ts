@@ -9,6 +9,16 @@ import { httpError, isRecord } from "./utils.js";
 
 const METADATA_PROBE_CONCURRENCY = 8;
 
+// Models with a dedicated /v1/rerank endpoint at the gateway. The upstream
+// catalog carries no rerank flag, so this list is the only local signal;
+// see docs.near.ai/cloud/guides/specialized-endpoints.
+const RERANK_MODELS = new Set(["Qwen/Qwen3-Reranker-0.6B"]);
+
+// Models whose dedicated gateway endpoints are not covered by E2EE v4
+// (audio transcription, privacy classification), so this proxy cannot serve
+// them end-to-end encrypted. They are kept out of the catalog entirely.
+const NON_E2EE_MODELS = new Set(["openai/whisper-large-v3", "openai/privacy-filter"]);
+
 export interface ModelEntry {
     id: string;
     [key: string]: unknown;
@@ -23,11 +33,23 @@ interface CatalogState {
     e2eeCapable: Set<string>;
     /** E2EE-capable models that output images, for the images endpoint. */
     imageCapable: Set<string>;
+    /** E2EE-capable models that output embeddings, for the embeddings endpoint. */
+    embeddingCapable: Set<string>;
+    /** E2EE-capable models that serve /v1/rerank, for the rerank endpoint. */
+    rerankCapable: Set<string>;
     /** In-flight refresh, if any. */
     refreshing: Promise<void> | null;
 }
 
-const state: CatalogState = { refreshedAt: 0, models: [], e2eeCapable: new Set(), imageCapable: new Set(), refreshing: null };
+const state: CatalogState = {
+    refreshedAt: 0,
+    models: [],
+    e2eeCapable: new Set(),
+    imageCapable: new Set(),
+    embeddingCapable: new Set(),
+    rerankCapable: new Set(),
+    refreshing: null,
+};
 
 /** Read-only view of the catalog for instant checks (e.g. /healthz). */
 export const catalogState: CatalogState = state;
@@ -62,12 +84,12 @@ function isE2eeCapable(metadata: unknown): boolean {
         && metadata.attestationSupported === true;
 }
 
-/** True when a catalog entry declares image output (listing or metadata shape). */
-function outputsImage(model: ModelEntry): boolean {
+/** True when a catalog entry declares the given output modality (listing or metadata shape). */
+function outputsModality(model: ModelEntry, modality: string): boolean {
     const direct = model.output_modalities;
-    if (Array.isArray(direct)) return direct.includes("image");
+    if (Array.isArray(direct)) return direct.includes(modality);
     const arch = model.architecture;
-    if (isRecord(arch) && Array.isArray(arch.outputModalities)) return arch.outputModalities.includes("image");
+    if (isRecord(arch) && Array.isArray(arch.outputModalities)) return arch.outputModalities.includes(modality);
     return false;
 }
 
@@ -79,13 +101,18 @@ async function refresh(): Promise<void> {
 
     const e2eeCapable = new Set<string>();
     const imageCapable = new Set<string>();
+    const embeddingCapable = new Set<string>();
+    const rerankCapable = new Set<string>();
     await mapLimit(all, METADATA_PROBE_CONCURRENCY, async (model) => {
+        if (NON_E2EE_MODELS.has(model.id)) return;
         if (modelAllowlist.length > 0 && !modelAllowlist.includes(model.id)) return;
         try {
             const meta = await fetchJson(`/model/${encodeURIComponent(model.id)}`);
             if (isE2eeCapable(isRecord(meta) ? meta.metadata : undefined)) {
                 e2eeCapable.add(model.id);
-                if (outputsImage(model)) imageCapable.add(model.id);
+                if (outputsModality(model, "image")) imageCapable.add(model.id);
+                if (outputsModality(model, "embedding")) embeddingCapable.add(model.id);
+                if (RERANK_MODELS.has(model.id)) rerankCapable.add(model.id);
             }
         } catch {
             // Metadata unavailable -> conservatively treat as not E2EE-capable.
@@ -96,7 +123,12 @@ async function refresh(): Promise<void> {
     state.models = all.filter((m) => e2eeCapable.has(m.id));
     state.e2eeCapable = e2eeCapable;
     state.imageCapable = imageCapable;
-    console.log(`[catalog] ${state.models.length}/${all.length} models are Confidential TEE (E2EE-capable), ${imageCapable.size} output images`);
+    state.embeddingCapable = embeddingCapable;
+    state.rerankCapable = rerankCapable;
+    console.log(
+        `[catalog] ${state.models.length}/${all.length} models are Confidential TEE (E2EE-capable), ` +
+        `${imageCapable.size} output images, ${embeddingCapable.size} output embeddings, ${rerankCapable.size} serve rerank`,
+    );
 }
 
 /**

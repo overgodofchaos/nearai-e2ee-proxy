@@ -3,8 +3,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { catalogState, getCatalog } from "./catalog.js";
 import { isAuthorized, readBody, sendJson } from "./http.js";
 import { isRecord, type StatusedError } from "./utils.js";
-import { failChat, handleChat, type ChatRequestBody } from "./chat.js";
-import { handleImageGenerations, type ImageRequestBody } from "./images.js";
+import { failChat, handleChat } from "./chat.js";
+import { handleImageGenerations } from "./images.js";
+import { handleEmbeddings } from "./embeddings.js";
+import { handleRerank } from "./rerank.js";
 
 export async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? "/", "http://local").pathname;
@@ -40,12 +42,22 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
     }
 
     if (req.method === "POST" && path === "/v1/chat/completions") {
-        await handleChatCompletions(req, res);
+        await handleJsonRoute(req, res, handleChat);
         return;
     }
 
     if (req.method === "POST" && path === "/v1/images/generations") {
-        await handleImageGenerationsRoute(req, res);
+        await handleJsonRoute(req, res, handleImageGenerations);
+        return;
+    }
+
+    if (req.method === "POST" && path === "/v1/embeddings") {
+        await handleJsonRoute(req, res, handleEmbeddings);
+        return;
+    }
+
+    if (req.method === "POST" && path === "/v1/rerank") {
+        await handleJsonRoute(req, res, handleRerank);
         return;
     }
 
@@ -62,8 +74,15 @@ export async function route(req: IncomingMessage, res: ServerResponse): Promise<
     sendJson(res, 404, { error: { message: `Unknown route ${req.method ?? "?"} ${path}`, type: "invalid_request_error" } });
 }
 
-/** Parse and validate the chat body, then delegate to handleChat. */
-async function handleChatCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
+/**
+ * Parse and validate a JSON request body, then delegate to the endpoint
+ * handler. Errors from the handler get the same unified shape as chat.
+ */
+async function handleJsonRoute(
+    req: IncomingMessage,
+    res: ServerResponse,
+    handle: (res: ServerResponse, body: Record<string, unknown> & { model: string }) => Promise<void>,
+): Promise<void> {
     const body = await readJsonBody(req, res);
     if (body === undefined) return;
 
@@ -73,26 +92,9 @@ async function handleChatCompletions(req: IncomingMessage, res: ServerResponse):
     }
 
     try {
-        await handleChat(res, body as ChatRequestBody);
+        await handle(res, body as Record<string, unknown> & { model: string });
     } catch (err) {
         failChat(res, err);
-    }
-}
-
-/** Parse and validate the image body, then delegate to handleImageGenerations. */
-async function handleImageGenerationsRoute(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readJsonBody(req, res);
-    if (body === undefined) return;
-
-    if (!isRecord(body) || typeof body.model !== "string") {
-        sendJson(res, 400, { error: { message: "Body must be a JSON object with a string 'model'", type: "invalid_request_error" } });
-        return;
-    }
-
-    try {
-        await handleImageGenerations(res, body as ImageRequestBody);
-    } catch (err) {
-        failChat(res, err); // same unified error shape as chat
     }
 }
 

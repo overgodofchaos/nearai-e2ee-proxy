@@ -1,18 +1,14 @@
 // Image generation: the E2EE v4 path for /v1/images/generations.
 //
-// The SDK client has no first-class images API, so the proxy assembles the
-// flow itself: verify the model attestation, encrypt the full request body to
-// the attested model key, send the envelope to the gateway, decrypt the reply
-// locally, and verify the stored provider_tee receipt over the exact wire
-// bytes. Nothing reaches the client before the receipt is verified.
+// The SDK client has no first-class images API, so the request goes through
+// the shared E2EE v4 flow (see e2ee.ts): the full body is encrypted to the
+// attested model key and the provider_tee receipt is verified over the exact
+// wire bytes before anything reaches the client.
 import type { ServerResponse } from "node:http";
-import { prepareE2eeV4Request } from "@nearai/inference-sdk/node";
-import { baseUrl, client, nearApiKey } from "./config.js";
 import { getCatalog } from "./catalog.js";
-import { verifyManualReceipt } from "./verify.js";
-import { withPreflightRetry } from "./retry.js";
+import { sendE2eeJson } from "./e2ee.js";
 import { sendJson } from "./http.js";
-import { httpError, isRecord } from "./utils.js";
+import { httpError } from "./utils.js";
 import { toHttpError } from "./errors.js";
 import { noteModelUse } from "./warm.js";
 
@@ -63,58 +59,8 @@ export async function handleImageGenerations(res: ServerResponse, body: ImageReq
 
     const startedAt = Date.now();
 
-    // Verify the model attestation and pick its E2EE key from the verified reports.
-    const attestation = await withPreflightRetry(() => client.verify(body.model), abort.signal);
-    const report = attestation.models.find((m) => m.signingPublicKey !== undefined);
-    if (!report?.signingPublicKey) {
-        throw httpError(502, `Model '${body.model}' has no E2EE-capable attested key`);
-    }
-
-    // Encrypt the whole request body to the attested model key (E2EE v4).
-    const request = new Request(`${baseUrl}${WIRE_PATH}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${nearApiKey}` },
-        body: JSON.stringify(inner),
-        signal: abort.signal,
-    });
-    const prepared = await prepareE2eeV4Request({
-        request,
-        modelKey: { signingAlgo: report.signer.signingAlgo, publicKey: report.signingPublicKey },
-        endpointPath: ENDPOINT_PATH,
-    });
-
-    // Send the encrypted envelope, keeping the exact wire bytes for the receipt.
-    const wireRequestBody = await prepared.request.text();
-    const response = await fetch(`${baseUrl}${WIRE_PATH}`, {
-        method: "POST",
-        headers: prepared.request.headers,
-        body: wireRequestBody,
-        signal: abort.signal,
-    });
-    const wireResponseBody = new Uint8Array(await response.arrayBuffer());
-
-    if (!response.ok) {
-        throw upstreamError(response.status, wireResponseBody);
-    }
-
-    // Decrypt the authenticated inner JSON locally. The body was already read,
-    // so replay it through a fresh Response for the decryptor.
-    const decrypted = await prepared.decryptResponse(
-        new Response(wireResponseBody, { status: response.status, headers: response.headers }),
-    );
-    const completion: unknown = await decrypted.json();
-    if (!isRecord(completion) || typeof completion.id !== "string") {
-        throw httpError(502, "Decrypted image response is missing an authenticated id");
-    }
-
-    // Verify the stored provider_tee receipt over the exact wire bytes.
-    await verifyManualReceipt(
-        completion.id,
-        report.signer.signingAlgo,
-        report,
-        Buffer.from(wireRequestBody, "utf8"),
-        wireResponseBody,
-    );
+    // Encrypt, send, decrypt and verify the receipt in one shared step.
+    const completion = await sendE2eeJson(body.model, ENDPOINT_PATH, WIRE_PATH, inner, abort.signal);
 
     const images = Array.isArray(completion.data) ? completion.data.length : 0;
     console.log(`[images] model=${body.model} id=${completion.id} images=${images} verified=provider_tee ms=${Date.now() - startedAt}`);
@@ -165,20 +111,4 @@ function parseImageRequest(body: ImageRequestBody): Record<string, unknown> {
     }
 
     return inner;
-}
-
-/** Map a failed upstream response onto an HTTP error for the client. */
-function upstreamError(status: number, body: Uint8Array): Error {
-    let message = `Upstream responded HTTP ${status}`;
-    try {
-        const parsed: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
-        if (isRecord(parsed) && isRecord(parsed.error) && typeof parsed.error.message === "string") {
-            message = parsed.error.message;
-        }
-    } catch {
-        // Keep the generic message.
-    }
-    // Client-fixable and rate-limit statuses pass through; the rest is ours.
-    const passThrough = status === 400 || status === 404 || status === 422 || status === 429;
-    return httpError(passThrough ? status : 502, message);
 }
